@@ -8,10 +8,9 @@ I'm a CS student learning backend development and Python/FastAPI. Rather than fo
 
 ## Live Demo
 
-API base URL: https://secure-file-vault-3lon.onrender.com
-Interactive API docs (Swagger UI): https://secure-file-vault-3lon.onrender.com/docs
+API base URL: https://YOUR-CLOUDFRONT-DOMAIN.cloudfront.net Interactive API docs (Swagger UI): https://YOUR-CLOUDFRONT-DOMAIN.cloudfront.net/docs
 
-> Note: hosted on Render's free tier, which sleeps after 15 minutes of inactivity (first request may take 30–60s to wake up) and has an ephemeral filesystem — uploaded files and the database reset periodically on redeploy/restart, so don't expect anything you upload on the live demo to persist long-term.
+> Hosted on AWS: the FastAPI app runs in a Docker container on an EC2 instance, served through a CloudFront distribution. The EC2 instance's security group only accepts inbound traffic from CloudFront's IP range — it isn't reachable directly from the public internet, and there's no open SSH port. Uploaded files are stored in S3, so they persist across deploys; the SQLite database still lives on the EC2 instance's local disk and isn't yet backed by a managed or replicated database (see Known Limitations).
 
 ## Tech Stack
 
