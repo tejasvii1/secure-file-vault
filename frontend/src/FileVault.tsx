@@ -97,8 +97,12 @@ export default function FileVault({ token, onUnauthorized }: Props) {
       const link = document.createElement("a");
       link.href = url;
       link.download = file.filename;
+      // the link has to be on the page for some browsers to start the download
+      document.body.appendChild(link);
       link.click();
-      URL.revokeObjectURL(url);
+      link.remove();
+      // give the browser a moment to start the download before freeing the bytes
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       handleError(err);
     } finally {
