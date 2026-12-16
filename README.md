@@ -1,6 +1,6 @@
 # Secure File Vault
 
-A secure file storage app (React frontend, FastAPI backend) with authentication, per-file access control, malware scanning, and full audit logging, deployed on AWS with Terraform and a GitHub Actions CI/CD pipeline. Built as a hands-on project to learn backend development, cloud deployment, and practical security concepts.
+A secure file storage app (React frontend, FastAPI backend) with authentication, per-file access control, malware scanning, and audit logging, deployed on AWS with Terraform and a GitHub Actions CI/CD pipeline. Built as a hands-on project to learn backend development, cloud deployment, and practical security concepts.
 
 ## Why I Built This
 
