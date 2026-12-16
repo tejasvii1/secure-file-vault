@@ -1,6 +1,6 @@
 # Secure File Vault
 
-A secure backend API for uploading, storing, and managing files, built with authentication, authorization, malware scanning, and full audit logging. Built as a hands-on project to learn backend development and apply practical security concepts.
+A secure file storage app (React frontend, FastAPI backend) with authentication, per-file access control, malware scanning, and full audit logging, deployed on AWS with Terraform and a GitHub Actions CI/CD pipeline. Built as a hands-on project to learn backend development, cloud deployment, and practical security concepts.
 
 ## Why I Built This
 
@@ -8,9 +8,9 @@ I'm a CS student learning backend development and Python/FastAPI. Rather than fo
 
 ## Live Demo
 
-API base URL: https://YOUR-CLOUDFRONT-DOMAIN.cloudfront.net Interactive API docs (Swagger UI): https://YOUR-CLOUDFRONT-DOMAIN.cloudfront.net/docs
+App: https://d1ir6oipn6809l.cloudfront.net Interactive API docs (Swagger UI): https://d1ir6oipn6809l.cloudfront.net/api/docs
 
-> Hosted on AWS: the FastAPI app runs in a Docker container on an EC2 instance, served through a CloudFront distribution. The EC2 instance's security group only accepts inbound traffic from CloudFront's IP range — it isn't reachable directly from the public internet, and there's no open SSH port. Uploaded files are stored in S3, so they persist across deploys; the SQLite database still lives on the EC2 instance's local disk and isn't yet backed by a managed or replicated database (see Known Limitations).
+> Hosted on AWS: the FastAPI app runs in a Docker container on an EC2 instance, served through a CloudFront distribution that also serves the React frontend from a private S3 bucket. The EC2 instance's security group only accepts inbound traffic from CloudFront's IP range — it isn't reachable directly from the public internet, and there's no open SSH port (deploys run through AWS Systems Manager instead). Uploaded files are stored in an encrypted, private S3 bucket, so they persist across deploys; the SQLite database still lives on the EC2 instance's local disk and isn't yet backed by a managed or replicated database (see Known Limitations).
 
 ## Tech Stack
 
@@ -22,9 +22,10 @@ API base URL: https://YOUR-CLOUDFRONT-DOMAIN.cloudfront.net Interactive API docs
 - **Auth**: JWT (python-jose), bcrypt password hashing (passlib)
 - **Malware Scanning**: VirusTotal API
 - **Containerization**: Docker
-- **Testing**: pytest
-- **CI**: GitHub Actions (runs the tests, builds the frontend, builds the Docker image, smoke-tests the API)
-- **Hosting**: Render
+- **Testing**: pytest (32 tests)
+- **CI/CD**: GitHub Actions (runs the tests, builds the frontend, builds and smoke-tests the Docker image, then deploys to AWS on every push to `main`)
+- **Cloud**: AWS (CloudFront, EC2, S3, ECR, Systems Manager, IAM)
+- **Infrastructure as Code**: Terraform
 - **Dev Environment**: WSL2 (Ubuntu), VS Code
 
 
@@ -46,7 +47,7 @@ API base URL: https://YOUR-CLOUDFRONT-DOMAIN.cloudfront.net Interactive API docs
 - File metadata (filename, size, upload time, owner, scan result) stored in SQLite
 
 **Security Controls**
-- Secrets (JWT signing key, API keys) stored in environment variables, never hardcoded
+- Secrets (JWT signing key, API keys) stored in environment variables, never hardcoded; in production they live in AWS SSM Parameter Store as encrypted SecureStrings and are injected into the container at deploy time
 - File size limit (10MB) and dangerous file extension blocklist
 - Filename sanitization to prevent path traversal
 - Automatic malware scanning via the VirusTotal API on every upload
@@ -67,6 +68,15 @@ API base URL: https://YOUR-CLOUDFRONT-DOMAIN.cloudfront.net Interactive API docs
 - **Malicious File Content**: every upload is submitted to VirusTotal for scanning
 - **Security Misconfiguration**: secrets are never committed to source control (`.env` is gitignored; `.env.example` documents required variables without real values)
 - **Insufficient Logging & Monitoring**: every sensitive action is recorded in an audit log with actor, action, timestamp, and IP
+
+## Cloud Security
+
+- **No SSH, no public server**: the EC2 instance has no open SSH port, and its security group only accepts HTTP from CloudFront's managed IP range. Deploys and admin access go through AWS Systems Manager.
+- **Least-privilege IAM**: the server's role can only read, write, and delete objects under `uploads/` in its own bucket, pull its own container image, and read its two secrets.
+- **No stored AWS keys in CI**: GitHub Actions authenticates to AWS with OIDC, and the deploy role can only be assumed by workflows running on `main` of this repository.
+- **IMDSv2 enforced**: the instance metadata service requires session tokens, which blocks the classic SSRF-to-credentials attack.
+- **Encrypted, private storage**: both S3 buckets block all public access; uploads are encrypted at rest, and the frontend bucket is readable only by CloudFront.
+- **HTTPS everywhere**: CloudFront serves everything over HTTPS; plain HTTP is redirected for the site and refused for the API.
 
 
 ## Architecture Diagram
@@ -108,13 +118,28 @@ API base URL: https://YOUR-CLOUDFRONT-DOMAIN.cloudfront.net Interactive API docs
                 │               ├──────────────▶ VirusTotal API
                 │               │                malware scan
                 │               ▼
-                │          Upload Storage
+                │       S3 (encrypted, private)
                 │
                 ▼
              SQLite
 ```
 
-Secrets such as the JWT signing key and VirusTotal API key are loaded from environment variables rather than stored in source code. File operations require authentication and enforce ownership checks before accessing or modifying stored files.
+Secrets such as the JWT signing key and VirusTotal API key are loaded from environment variables (from AWS SSM Parameter Store in production) rather than stored in source code. File operations require authentication and enforce ownership checks before accessing or modifying stored files.
+
+## Deployment Diagram
+
+```text
+  Browser ──HTTPS──▶ CloudFront
+                       ├── /*      ──▶ S3 (React frontend, private, CloudFront-only access)
+                       └── /api/*  ──▶ EC2 (Docker: FastAPI + SQLite volume)
+                                         ├──▶ S3 (uploaded files, encrypted)
+                                         ├──▶ SSM Parameter Store (secrets)
+                                         └──▶ VirusTotal API
+
+  git push to main ──▶ GitHub Actions: tests ─▶ build ─▶ push image to ECR
+                        (OIDC, no keys)      ─▶ publish frontend to S3
+                                             ─▶ restart container via SSM ─▶ check live site
+```
 
 ## API Endpoints
 
@@ -169,7 +194,12 @@ Secrets such as the JWT signing key and VirusTotal API key are loaded from envir
 - **Duplicate email isn't handled gracefully:** Registration checks for a duplicate *username* but not a duplicate *email*, so registering with an already-used email throws an unhandled database error (500) instead of a clean 400.
 - **No password strength requirement:** Any non-empty password is currently accepted at registration.
 - **File validation:** Upload validation currently relies partially on file extensions and does not perform comprehensive content/MIME-type verification.
-- **Local persistence:** SQLite and local file storage are appropriate for this demonstration but would need to be replaced with persistent database/object storage for production deployment.
+- **Database on the instance:** uploaded files live in S3, but the SQLite database is still on the EC2 instance's disk. Production would move it to a managed database such as RDS with backups.
+- **File ID enumeration:** the API returns 403 for a file that exists but belongs to someone else and 404 for one that doesn't exist, which lets a user learn which file IDs exist. Returning 404 for both would close this.
+- **Failed logins aren't logged or rate-limited:** only successful logins reach the audit log, and nothing slows down repeated attempts, so a brute-force attack would be invisible. Logging failures and adding rate limiting or account lockout would fix this.
+- **Audit logs stay on the server:** logs are stored in the same database as the app, with no alerting. Shipping them to CloudWatch or a SIEM would make them tamper-resistant and allow alerts on suspicious patterns.
+- **Stateless logout:** a token stays valid until it expires (30 minutes) even after logout. A token denylist would allow immediate revocation.
+- **VirusTotal sharing:** files submitted to the free VirusTotal API are shared with the security community, so this setup isn't suitable for confidential documents. A private deployment would check the file's hash first or use a private scanning service.
 
 
 
@@ -225,7 +255,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The tests cover authentication, file ownership checks, upload validation, and audit logging. They use a temporary database and never call VirusTotal.
+The 32 tests cover authentication, file ownership checks, upload validation, and audit logging. They use a temporary database and never call VirusTotal.
 
 ## Frontend
 
@@ -233,4 +263,4 @@ The `frontend/` folder is a React + TypeScript app for registering, logging in, 
 
 ## API Testing
 
-Every endpoint can also be tried directly through the interactive Swagger UI at `/docs`, which lets you register, log in, authorize with your token, and call each route in the browser.
+Every endpoint can also be tried directly through the interactive Swagger UI at `/docs` locally, or at [`/api/docs`](https://d1ir6oipn6809l.cloudfront.net/api/docs) on the live site, which lets you register, log in, authorize with your token, and call each route in the browser.
